@@ -1,0 +1,748 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8"/>
+    <meta name="viewport" content="width=device-width, initial-scale=1"/>
+    <title>RIC Enterprise Dashboard v3.3 | Stable</title>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;600;800&family=JetBrains+Mono:wght@400;700&display=swap" rel="stylesheet">
+    <style>
+        :root {
+            --bg-dark: #050509;
+            --panel-bg: rgba(20, 22, 31, 0.95);
+            --panel-border: rgba(255, 255, 255, 0.08);
+            --accent-primary: #3b82f6; /* Blue */
+            --accent-danger: #ef4444;  /* Red */
+            --accent-success: #10b981; /* Green */
+            --accent-warn: #f59e0b;
+            --text-main: #e2e8f0;
+            --text-muted: #64748b;
+            --font-main: 'Inter', sans-serif;
+            --font-mono: 'JetBrains Mono', monospace;
+        }
+
+        * { box-sizing: border-box; outline: none; }
+        
+        body {
+            margin: 0;
+            background-color: var(--bg-dark);
+            background-image: 
+                radial-gradient(circle at 15% 50%, rgba(59, 130, 246, 0.08), transparent 25%),
+                radial-gradient(circle at 85% 30%, rgba(239, 68, 68, 0.08), transparent 25%);
+            color: var(--text-main);
+            font-family: var(--font-main);
+            height: 100vh;
+            display: flex;
+            flex-direction: column;
+            overflow: hidden; /* Prevents body scroll */
+        }
+
+        /* --- Header --- */
+        header {
+            height: 56px;
+            border-bottom: 1px solid var(--panel-border);
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            padding: 0 24px;
+            background: rgba(5, 5, 9, 0.9);
+            backdrop-filter: blur(12px);
+            flex-shrink: 0;
+            z-index: 50;
+        }
+        .logo { font-weight: 800; font-size: 18px; display: flex; align-items: center; gap: 10px; }
+        .logo span { color: var(--accent-primary); }
+        .status-bar { display: flex; gap: 20px; font-size: 12px; font-family: var(--font-mono); color: var(--text-muted); }
+        .status-item { display: flex; align-items: center; gap: 6px; }
+        .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--text-muted); }
+        .dot.active { background: var(--accent-success); box-shadow: 0 0 8px var(--accent-success); }
+
+        /* --- Layout --- */
+        .workspace { display: flex; flex: 1; overflow: hidden; }
+        
+        /* Sidebar */
+        aside {
+            width: 60px;
+            border-right: 1px solid var(--panel-border);
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            padding-top: 20px;
+            background: var(--panel-bg);
+            z-index: 40;
+            transition: width 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+        }
+        aside:hover { width: 220px; align-items: flex-start; }
+        .nav-btn {
+            height: 44px; width: 100%; display: flex; align-items: center; padding: 0 18px;
+            cursor: pointer; color: var(--text-muted); transition: 0.2s; white-space: nowrap; overflow: hidden; position: relative;
+        }
+        .nav-btn:hover { color: var(--text-main); background: rgba(255,255,255,0.05); }
+        .nav-btn.active { color: var(--text-main); background: rgba(59, 130, 246, 0.1); border-right: 3px solid var(--accent-primary); }
+        .nav-icon { min-width: 24px; font-size: 18px; display: flex; justify-content: center; }
+        .nav-label { margin-left: 12px; font-size: 13px; font-weight: 600; opacity: 0; transition: 0.2s; }
+        aside:hover .nav-label { opacity: 1; }
+
+        /* Main View */
+        main { 
+            flex: 1; 
+            padding: 20px; 
+            overflow: hidden; /* Strict containment */
+            display: flex; 
+            flex-direction: column; 
+            gap: 20px; 
+        }
+        
+        /* Dynamic Grid System */
+        .dashboard-grid {
+            display: grid;
+            /* Default: Overview */
+            grid-template-columns: 2fr 1fr;
+            grid-template-rows: minmax(0, 1.5fr) minmax(0, 1fr); /* minmax(0,...) is CRITICAL for scroll fix */
+            gap: 20px;
+            flex: 1;
+            min-height: 0; /* Constraint */
+        }
+
+        /* View Modes */
+        .dashboard-grid.mode-slicing {
+            grid-template-columns: 1fr 2fr;
+            grid-template-rows: 1fr 1fr;
+        }
+        .dashboard-grid.mode-map {
+            grid-template-columns: 1fr;
+            grid-template-rows: 1fr 200px;
+        }
+        .dashboard-grid.mode-logs {
+            grid-template-columns: 1fr 1fr;
+            grid-template-rows: 200px 1fr;
+        }
+
+        /* Panels */
+        .panel {
+            background: var(--panel-bg);
+            border: 1px solid var(--panel-border);
+            border-radius: 16px;
+            display: flex;
+            flex-direction: column;
+            overflow: hidden;
+            box-shadow: 0 4px 24px rgba(0,0,0,0.2);
+            min-height: 0; /* Constraint for Flex child */
+        }
+        .panel.hidden { display: none; }
+        .panel.full-width { grid-column: 1 / -1; }
+        .panel.full-height { grid-row: 1 / -1; }
+
+        .panel-header {
+            padding: 12px 20px;
+            border-bottom: 1px solid var(--panel-border);
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            background: rgba(255,255,255,0.02);
+            height: 48px; flex-shrink: 0;
+        }
+        .panel-title { font-size: 13px; font-weight: 700; color: var(--text-main); text-transform: uppercase; display: flex; align-items: center; gap: 8px; }
+        .panel-content { padding: 0; flex: 1; position: relative; display:flex; flex-direction:column; min-height: 0; overflow: hidden; }
+        .p-4 { padding: 20px; overflow-y: auto; } /* Allow scrolling within content if needed */
+
+        /* Specific Components */
+        .kpi-row { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; flex-shrink: 0; }
+        .kpi-card { background: rgba(255,255,255,0.03); border: 1px solid var(--panel-border); border-radius: 12px; padding: 12px; position: relative; overflow: hidden; }
+        .kpi-card::after { content:''; position: absolute; top:0; left:0; width: 3px; height: 100%; background: var(--border-color, #333); }
+        .kpi-label { font-size: 11px; color: var(--text-muted); text-transform: uppercase; margin-bottom: 4px; }
+        .kpi-value { font-family: var(--font-mono); font-size: 20px; font-weight: 700; color: var(--text-main); }
+        .kpi-trend { font-size: 11px; margin-top: 4px; display: flex; align-items: center; gap: 4px; }
+        .trend-up { color: var(--accent-success); } .trend-down { color: var(--accent-danger); }
+
+        /* Terminals / Logs */
+        .terminal {
+            background: #09090b;
+            font-family: var(--font-mono);
+            font-size: 11px;
+            line-height: 1.6;
+            padding: 16px;
+            overflow-y: auto;
+            flex: 1;
+            color: #a1a1aa;
+            scroll-behavior: smooth;
+        }
+        .log-entry { border-bottom: 1px solid rgba(255,255,255,0.03); padding-bottom: 4px; margin-bottom: 4px; }
+        .log-time { color: #52525b; margin-right: 8px; user-select: none; }
+        .log-type { font-weight: bold; margin-right: 8px; }
+        .log-e2 { color: var(--accent-primary); }
+        .log-ric { color: var(--accent-warn); }
+        .log-alarm { color: var(--accent-danger); }
+        .log-asn { color: var(--text-muted); display: block; padding-left: 20px; border-left: 2px solid #27272a; margin: 4px 0 8px 0; font-size: 10px; }
+
+        /* Canvas Containers - CRITICAL for Chart.js stability */
+        .chart-wrapper {
+            position: relative;
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+        }
+        .chart-wrapper-small {
+            position: relative;
+            width: 100%;
+            height: 80px;
+            overflow: hidden;
+        }
+
+        #topoContainer { width: 100%; height: 100%; position: relative; background: radial-gradient(circle at center, #18181b 0%, #09090b 100%); }
+        canvas { display: block; }
+        
+        /* Controls */
+        .control-group { margin-bottom: 16px; }
+        .control-label { display: flex; justify-content: space-between; font-size: 12px; font-weight: 500; margin-bottom: 8px; }
+        
+        input[type="range"] {
+            width: 100%; height: 6px; background: #27272a; border-radius: 3px; appearance: none; cursor: pointer;
+        }
+        input[type="range"]::-webkit-slider-thumb {
+            appearance: none; width: 16px; height: 16px; border-radius: 50%; background: #e2e8f0; border: 2px solid var(--thumb-color, #333); box-shadow: 0 0 10px rgba(0,0,0,0.5);
+        }
+        
+        .btn {
+            background: rgba(255,255,255,0.05); color: var(--text-main); border: 1px solid var(--panel-border); padding: 6px 12px; 
+            border-radius: 6px; font-size: 11px; font-weight: 600; cursor: pointer; transition: 0.2s; text-transform: uppercase;
+        }
+        .btn:hover { background: rgba(255,255,255,0.1); }
+        .btn-primary { background: rgba(59, 130, 246, 0.2); border-color: rgba(59, 130, 246, 0.4); color: #60a5fa; }
+        .btn-danger { background: rgba(239,68,68,0.2); color: #f87171; border-color: rgba(239,68,68,0.4); }
+
+        /* Stats Blocks */
+        .stat-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 16px; }
+        .stat-box { background: rgba(0,0,0,0.2); padding: 8px; border-radius: 6px; text-align: center; }
+        .stat-val { font-family: var(--font-mono); font-weight: 700; font-size: 14px; }
+        .stat-lbl { font-size: 10px; color: var(--text-muted); margin-top: 2px; }
+
+    </style>
+</head>
+<body>
+
+<header>
+    <div class="logo">
+        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M12 2L2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5"/>
+        </svg>
+        RIC <span>COCKPIT</span> v3.3
+    </div>
+    <div class="status-bar">
+        <div class="status-item"><div class="dot active"></div> E2: CONNECTED (SCTP/36421)</div>
+        <div class="status-item">RIC: FLEXRIC-v2.1</div>
+        <div class="status-item" id="simTime">00:00:00</div>
+    </div>
+</header>
+
+<div class="workspace">
+    <aside>
+        <div class="nav-btn active" onclick="switchView('overview')" id="nav-overview">
+            <div class="nav-icon">📊</div><div class="nav-label">Overview</div>
+        </div>
+        <div class="nav-btn" onclick="switchView('slicing')" id="nav-slicing">
+            <div class="nav-icon">⚡</div><div class="nav-label">Slice Control</div>
+        </div>
+        <div class="nav-btn" onclick="switchView('map')" id="nav-map">
+            <div class="nav-icon">🗺️</div><div class="nav-label">Topology Map</div>
+        </div>
+        <div class="nav-btn" onclick="switchView('logs')" id="nav-logs">
+            <div class="nav-icon">📝</div><div class="nav-label">E2AP Logs</div>
+        </div>
+    </aside>
+
+    <main>
+        <!-- Top Stats Row -->
+        <div class="kpi-row">
+            <div class="kpi-card" style="--border-color: var(--accent-primary)">
+                <div class="kpi-label">Active UEs</div>
+                <div class="kpi-value" id="valUes">0</div>
+                <div class="kpi-trend trend-up"><span>↑ 12%</span> vs avg</div>
+            </div>
+            <div class="kpi-card" style="--border-color: var(--accent-success)">
+                <div class="kpi-label">Agg. Throughput</div>
+                <div class="kpi-value"><span id="valThr">0</span> <span style="font-size:12px; color:var(--text-muted)">Mbps</span></div>
+                <div class="kpi-trend"><span>↔ Stable</span></div>
+            </div>
+            <div class="kpi-card" style="--border-color: var(--accent-warn)">
+                <div class="kpi-label">Cell Load (PRB)</div>
+                <div class="kpi-value" id="valPrb">0%</div>
+                <div class="kpi-trend" id="prbTrend">Normal</div>
+            </div>
+            <div class="kpi-card" style="--border-color: var(--accent-danger)">
+                <div class="kpi-label">SLA Breaches (4.9)</div>
+                <div class="kpi-value" id="valSla" style="color:var(--text-muted)">0</div>
+                <div class="kpi-trend">Last 1 hr</div>
+            </div>
+        </div>
+
+        <div class="dashboard-grid" id="mainGrid">
+            
+            <!-- MAP PANEL -->
+            <div class="panel" id="panel-map">
+                <div class="panel-header">
+                    <div class="panel-title">
+                        <span style="width:8px;height:8px;background:#10b981;border-radius:50%"></span>
+                        Sectorized Topology
+                    </div>
+                    <div style="display:flex; gap:8px;">
+                        <button class="btn btn-danger" onclick="injectFault()">⚡ Fault</button>
+                        <button class="btn btn-primary" onclick="triggerEvent('stadium')">🏟️ Event</button>
+                    </div>
+                </div>
+                <div class="panel-content" id="topoContainer">
+                    <canvas id="topoCanvas"></canvas>
+                    <div style="position:absolute; bottom:16px; left:16px; background:rgba(0,0,0,0.7); padding:10px; border-radius:8px; font-size:11px; color:var(--text-muted); border:1px solid var(--panel-border); pointer-events:none;">
+                        <div style="font-weight:700; color:#fff; margin-bottom:4px">UE TYPES</div>
+                        <div style="display:flex; align-items:center; gap:6px;"><div style="width:6px;height:6px;border-radius:50%;background:var(--accent-primary)"></div> eMBB (Video)</div>
+                        <div style="display:flex; align-items:center; gap:6px; margin-top:4px;"><div style="width:6px;height:6px;border-radius:50%;background:var(--accent-danger)"></div> URLLC (V2X)</div>
+                        <div style="display:flex; align-items:center; gap:6px; margin-top:4px;"><div style="width:6px;height:6px;border-radius:50%;background:var(--accent-success)"></div> mMTC (IoT)</div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- SLICE CONTROL PANEL (4.12) -->
+            <div class="panel" id="panel-slice">
+                <div class="panel-header">
+                    <div class="panel-title">NSSI Resource Control</div>
+                    <div class="dot active" title="AI Optimizer Running"></div>
+                </div>
+                <div class="panel-content p-4">
+                    <div style="margin-bottom:16px;">
+                        <div style="display:flex; justify-content:space-between; margin-bottom:8px; align-items:end">
+                            <div style="font-size:11px; font-weight:700; color:var(--text-muted);">PREDICTED DEMAND</div>
+                            <div style="font-size:10px; color:var(--accent-warn);">+15% Surge (T+10s)</div>
+                        </div>
+                        <div class="chart-wrapper-small">
+                            <canvas id="predictionChart"></canvas>
+                        </div>
+                    </div>
+                    
+                    <div class="control-group">
+                        <div class="control-label">
+                            <span style="color:var(--accent-primary)">eMBB Share</span> 
+                            <span id="lblWEmbb">50%</span>
+                        </div>
+                        <input type="range" id="rngEmbb" min="0" max="100" value="50" style="--thumb-color:var(--accent-primary)" oninput="updateWeights('embb', this.value)">
+                    </div>
+                    <div class="control-group">
+                        <div class="control-label">
+                            <span style="color:var(--accent-danger)">URLLC Share</span> 
+                            <span id="lblWUrllc">30%</span>
+                        </div>
+                        <input type="range" id="rngUrllc" min="0" max="100" value="30" style="--thumb-color:var(--accent-danger)" oninput="updateWeights('urllc', this.value)">
+                    </div>
+                    
+                    <!-- Calculated mMTC -->
+                    <div class="stat-grid" style="grid-template-columns:1fr; margin-bottom:16px;">
+                         <div class="stat-box" style="background:rgba(16, 185, 129, 0.1); border:1px solid rgba(16, 185, 129, 0.2)">
+                            <div class="stat-val" id="lblWMmtc" style="color:var(--accent-success)">20%</div>
+                            <div class="stat-lbl">mMTC Share (Remainder)</div>
+                         </div>
+                    </div>
+
+                    <div style="margin-top:auto; padding:12px; background:rgba(255,255,255,0.03); border-radius:8px; border:1px dashed var(--panel-border);">
+                        <div style="font-size:10px; font-weight:700; color:var(--text-muted); margin-bottom:4px; text-transform:uppercase">Optimizer Recommendation</div>
+                        <div style="font-size:11px; margin-bottom:8px" id="aiRecommendation">Balanced profile active.</div>
+                        <button class="btn btn-primary" style="width:100%;" onclick="applyAiAction()">Apply Policy (E2)</button>
+                    </div>
+                </div>
+            </div>
+
+            <!-- ANALYTICS PANEL -->
+            <div class="panel" id="panel-kpi">
+                <div class="panel-header">
+                    <div class="panel-title">Real-time KPI Monitoring</div>
+                    <div style="font-size:10px; color:var(--text-muted)">100ms granularity</div>
+                </div>
+                <div class="panel-content p-4">
+                    <div class="chart-wrapper">
+                        <canvas id="kpiChart"></canvas>
+                    </div>
+                </div>
+            </div>
+
+            <!-- LOGS PANEL -->
+            <div class="panel" id="panel-logs">
+                <div class="panel-header">
+                    <div class="panel-title">Protocol Analyzer</div>
+                    <div style="font-size:10px; font-family:var(--font-mono); color:var(--text-muted);">Stream: E2AP/E2SM</div>
+                </div>
+                <div class="panel-content">
+                    <div class="terminal" id="terminalLog">
+                        <div class="log-entry"><span class="log-time">10:00:00</span> <span class="log-type log-ric">[SYSTEM]</span> RIC Dashboard v3.3 Initialized.</div>
+                    </div>
+                </div>
+            </div>
+
+        </div>
+    </main>
+</div>
+
+<script>
+/**
+ * RIC DASHBOARD v3.3 - Stable Release
+ * Fixed: Scrolling Bugs, Input Jitter, Chart Containment
+ */
+
+// --- Configuration ---
+const COLORS = {
+    embb: '#3b82f6',
+    urllc: '#ef4444',
+    mmtc: '#10b981',
+    bg: '#18181b',
+    grid: 'rgba(255,255,255,0.05)'
+};
+
+const STATE = {
+    ues: [],
+    ticks: 0,
+    weights: { embb: 50, urllc: 30, mmtc: 20 },
+    kpis: { embbThr: 0, urllcLat: 0, mmtcSucc: 0 },
+    isStadiumEvent: false,
+    viewMode: 'overview'
+};
+
+// --- View Switching Logic ---
+function switchView(mode) {
+    STATE.viewMode = mode;
+    const grid = document.getElementById('mainGrid');
+    
+    // Reset Grid Classes
+    grid.className = 'dashboard-grid';
+    grid.classList.add(`mode-${mode}`);
+
+    // Update Sidebar
+    document.querySelectorAll('.nav-btn').forEach(b => b.classList.remove('active'));
+    document.getElementById(`nav-${mode}`).classList.add('active');
+
+    // Panel Visibility Logic
+    const panels = {
+        map: document.getElementById('panel-map'),
+        slice: document.getElementById('panel-slice'),
+        kpi: document.getElementById('panel-kpi'),
+        logs: document.getElementById('panel-logs')
+    };
+
+    // Reset styles
+    Object.values(panels).forEach(p => {
+        p.classList.remove('hidden', 'full-width', 'full-height');
+    });
+
+    if (mode === 'slicing') {
+        panels.logs.classList.add('hidden');
+        panels.map.classList.add('hidden');
+        panels.slice.classList.add('full-height');
+        panels.kpi.classList.add('full-height');
+    } else if (mode === 'map') {
+        panels.slice.classList.add('hidden');
+        panels.kpi.classList.add('hidden');
+        panels.logs.classList.add('hidden');
+        panels.map.classList.add('full-width', 'full-height');
+    } else if (mode === 'logs') {
+        panels.slice.classList.add('hidden');
+        panels.kpi.classList.add('hidden');
+        panels.map.classList.add('hidden');
+        panels.logs.classList.add('full-width', 'full-height');
+    }
+    
+    // Trigger Resize for Charts/Canvas after transition
+    setTimeout(() => {
+        resizeCanvas();
+        if(chartKpi) chartKpi.resize();
+        if(chartPred) chartPred.resize();
+    }, 350);
+}
+
+// --- Topology & Physics ---
+const canvas = document.getElementById('topoCanvas');
+const ctx = canvas.getContext('2d');
+let chartKpi, chartPred;
+
+function init() {
+    resizeCanvas();
+    window.addEventListener('resize', resizeCanvas);
+    
+    initCharts();
+    spawnUEs(40); 
+    
+    setInterval(gameLoop, 100);
+    setInterval(simLogs, 1500);
+    setInterval(simNonRtRic, 1000);
+}
+
+function resizeCanvas() {
+    const parent = document.getElementById('topoContainer');
+    if (parent) {
+        // Use client dimensions to avoid infinite growth
+        canvas.width = parent.clientWidth;
+        canvas.height = parent.clientHeight;
+    }
+}
+
+function spawnUEs(count, type=null, cx=null, cy=null) {
+    const types = ['embb', 'urllc', 'mmtc'];
+    for(let i=0; i<count; i++) {
+        const t = type || types[Math.floor(Math.random() * types.length)];
+        let x = cx || Math.random() * canvas.width;
+        let y = cy || Math.random() * canvas.height;
+        if(cx) { x += (Math.random()-0.5)*100; y += (Math.random()-0.5)*100; } 
+
+        STATE.ues.push({
+            x, y,
+            vx: (Math.random()-0.5) * (t==='urllc'? 3 : 0.5),
+            vy: (Math.random()-0.5) * (t==='urllc'? 3 : 0.5),
+            type: t
+        });
+    }
+}
+
+function updatePhysics() {
+    STATE.ues.forEach(ue => {
+        ue.x += ue.vx; ue.y += ue.vy;
+        if(ue.x < 0 || ue.x > canvas.width) ue.vx *= -1;
+        if(ue.y < 0 || ue.y > canvas.height) ue.vy *= -1;
+        
+        if(STATE.isStadiumEvent && ue.type === 'embb') {
+            const dx = (canvas.width * 0.7) - ue.x;
+            const dy = (canvas.height * 0.3) - ue.y;
+            ue.vx += dx * 0.005; ue.vy += dy * 0.005;
+        }
+    });
+}
+
+function drawTopology() {
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    const cx = canvas.width/2, cy = canvas.height/2;
+
+    for(let i=0; i<3; i++) {
+        ctx.beginPath();
+        ctx.moveTo(cx, cy);
+        ctx.arc(cx, cy, Math.min(canvas.width, canvas.height)*0.4, (i*120)*Math.PI/180, (i*120+120)*Math.PI/180);
+        ctx.closePath();
+        ctx.fillStyle = `rgba(59, 130, 246, 0.03)`;
+        ctx.strokeStyle = `rgba(59, 130, 246, 0.1)`;
+        ctx.fill(); ctx.stroke();
+    }
+    
+    if(STATE.isStadiumEvent) {
+        ctx.strokeStyle = 'rgba(255,255,255,0.2)';
+        ctx.setLineDash([5,5]);
+        ctx.beginPath(); ctx.arc(canvas.width*0.7, canvas.height*0.3, 80, 0, Math.PI*2); ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.fillStyle = '#fff'; ctx.font = "10px Inter"; ctx.fillText("EVENT ZONE", canvas.width*0.7-30, canvas.height*0.3);
+    }
+
+    STATE.ues.forEach(ue => {
+        ctx.fillStyle = COLORS[ue.type];
+        ctx.beginPath(); ctx.arc(ue.x, ue.y, 3, 0, Math.PI*2); ctx.fill();
+        if(Math.random()>0.95) {
+            ctx.strokeStyle = COLORS[ue.type];
+            ctx.globalAlpha = 0.3;
+            ctx.beginPath(); ctx.moveTo(ue.x, ue.y); ctx.lineTo(cx, cy); ctx.stroke();
+            ctx.globalAlpha = 1;
+        }
+    });
+}
+
+// --- Charting ---
+function initCharts() {
+    // KPI Chart
+    const ctxKpi = document.getElementById('kpiChart').getContext('2d');
+    chartKpi = new Chart(ctxKpi, {
+        type: 'line',
+        data: {
+            labels: Array(30).fill(''),
+            datasets: [
+                { label: 'eMBB Thr (Mbps)', borderColor: COLORS.embb, data: Array(30).fill(100), tension: 0.4, borderWidth: 2, pointRadius: 0 },
+                { label: 'URLLC Lat (ms)', borderColor: COLORS.urllc, data: Array(30).fill(5), tension: 0.4, borderWidth: 2, pointRadius: 0 },
+                { label: 'mMTC Succ (%)', borderColor: COLORS.mmtc, data: Array(30).fill(99), tension: 0.4, borderWidth: 2, pointRadius: 0, borderDash: [5,5] }
+            ]
+        },
+        options: {
+            responsive: true, maintainAspectRatio: false, animation: false,
+            plugins: { legend: { labels: { color: '#94a3b8', font: {size: 11}, boxWidth: 10 } } },
+            scales: {
+                y: { grid: { color: COLORS.grid }, ticks: { color: '#64748b' } },
+                x: { display: false }
+            }
+        }
+    });
+
+    // Prediction Chart
+    const ctxPred = document.getElementById('predictionChart').getContext('2d');
+    chartPred = new Chart(ctxPred, {
+        type: 'bar',
+        data: {
+            labels: ['T+1', 'T+2', 'T+3', 'T+4', 'T+5', 'T+6'],
+            datasets: [
+                { type: 'line', label: 'Pred', borderColor: '#f59e0b', data: [40, 42, 45, 48, 60, 75], tension: 0.4, pointRadius:0, borderDash:[2,2] },
+                { type: 'bar', label: 'Cap', backgroundColor: 'rgba(59, 130, 246, 0.1)', data: [100, 100, 100, 100, 100, 100], barThickness: 8 }
+            ]
+        },
+        options: {
+            responsive: true, maintainAspectRatio: false,
+            plugins: { legend: { display: false } },
+            scales: { y: { display: false }, x: { grid: {display:false}, ticks: {color: '#64748b', font:{size:9}} } }
+        }
+    });
+}
+
+function gameLoop() {
+    STATE.ticks++;
+    updatePhysics();
+    drawTopology();
+
+    const counts = { embb: 0, urllc: 0, mmtc: 0 };
+    STATE.ues.forEach(u => counts[u.type]++);
+    
+    const demand = {
+        embb: counts.embb * 1.5,
+        urllc: counts.urllc * 0.5,
+        mmtc: counts.mmtc * 0.1
+    };
+
+    const allocEmbb = STATE.weights.embb; 
+    let thr = (allocEmbb * 5) - (demand.embb * 0.5); 
+    thr = Math.max(10, Math.min(500, thr + 100));
+    
+    const allocUrllc = STATE.weights.urllc;
+    let lat = 5 + (demand.urllc / (allocUrllc + 1)) * 5; 
+    if (allocUrllc < 10) lat += 20; 
+
+    const allocMmtc = STATE.weights.mmtc;
+    let succ = 100 - (demand.mmtc / (allocMmtc + 1));
+    succ = Math.max(80, Math.min(100, succ));
+
+    document.getElementById('valUes').innerText = STATE.ues.length;
+    document.getElementById('valThr').innerText = Math.round(thr);
+    
+    const load = (demand.embb + demand.urllc + demand.mmtc) / 1.5;
+    document.getElementById('valPrb').innerText = Math.round(load) + "%";
+    
+    if(STATE.ticks % 5 === 0) {
+        chartKpi.data.datasets[0].data.push(thr); chartKpi.data.datasets[0].data.shift();
+        chartKpi.data.datasets[1].data.push(lat); chartKpi.data.datasets[1].data.shift();
+        chartKpi.data.datasets[2].data.push(succ); chartKpi.data.datasets[2].data.shift();
+        chartKpi.update('none');
+
+        if(lat > 15) {
+            document.getElementById('valSla').innerText = "BREACH";
+            document.getElementById('valSla').style.color = COLORS.urllc;
+        } else {
+            document.getElementById('valSla').innerText = "OK";
+            document.getElementById('valSla').style.color = COLORS.text;
+        }
+    }
+    
+    const d = new Date();
+    document.getElementById('simTime').innerText = d.toLocaleTimeString();
+}
+
+// --- Control Logic ---
+function updateWeights(type, val) {
+    val = parseInt(val);
+    
+    // Update internal state
+    if(type === 'embb') {
+        STATE.weights.embb = val;
+        if(STATE.weights.urllc + val > 100) STATE.weights.urllc = 100 - val;
+    } else if (type === 'urllc') {
+        STATE.weights.urllc = val;
+        if(STATE.weights.embb + val > 100) STATE.weights.embb = 100 - val;
+    }
+    STATE.weights.mmtc = 100 - (STATE.weights.embb + STATE.weights.urllc);
+    
+    // Update UI (But skip the one the user is currently dragging to avoid jitter)
+    if(type !== 'embb') document.getElementById('rngEmbb').value = STATE.weights.embb;
+    if(type !== 'urllc') document.getElementById('rngUrllc').value = STATE.weights.urllc;
+    
+    // Update Labels
+    document.getElementById('lblWEmbb').innerText = STATE.weights.embb + '%';
+    document.getElementById('lblWUrllc').innerText = STATE.weights.urllc + '%';
+    document.getElementById('lblWMmtc').innerText = STATE.weights.mmtc + '%';
+}
+
+function simNonRtRic() {
+    const rec = document.getElementById('aiRecommendation');
+    if(STATE.isStadiumEvent) {
+        rec.innerText = "⚠️ High Load: Suggest eMBB > 60%";
+        rec.style.color = COLORS.accent_warn;
+    } else {
+        rec.innerText = "System Optimal. No action needed.";
+        rec.style.color = COLORS.mmtc;
+    }
+}
+
+function simLogs() {
+    const msgs = [
+        {t: 'E2', m: 'RIC INDICATION: KPM Report (L1M.DL.RSRP)', d: 'UE: 421, Val: -85dBm'},
+        {t: 'RIC', m: 'Policy Evaluation (UC 4.12)', d: 'Constraints met. No scaling.'},
+        {t: 'E2', m: 'RIC CONTROL ACKNOWLEDGE', d: 'Slice Reconfig Success'}
+    ];
+    
+    if(Math.random() > 0.6) {
+        const item = msgs[Math.floor(Math.random()*msgs.length)];
+        logMsg(item.t, item.m, item.d);
+    }
+}
+
+function logMsg(type, msg, detail) {
+    const term = document.getElementById('terminalLog');
+    const time = new Date().toLocaleTimeString('en-US',{hour12:false});
+    const cls = type === 'E2' ? 'log-e2' : 'log-ric';
+    
+    const isScrolledToBottom = Math.abs(term.scrollHeight - term.scrollTop - term.clientHeight) < 50;
+
+    term.insertAdjacentHTML('beforeend', `
+        <div class="log-entry">
+            <span class="log-time">${time}</span>
+            <span class="log-type ${cls}">[${type}]</span>
+            ${msg}
+            ${detail ? `<div class="log-asn">${detail}</div>` : ''}
+        </div>
+    `);
+
+    // Prune old logs to prevent memory bloat
+    if(term.childElementCount > 50) {
+        term.removeChild(term.firstElementChild);
+    }
+    
+    if (isScrolledToBottom) {
+        term.scrollTop = term.scrollHeight;
+    }
+}
+
+function triggerEvent(type) {
+    STATE.isStadiumEvent = !STATE.isStadiumEvent;
+    if(STATE.isStadiumEvent) {
+        spawnUEs(30, 'embb', canvas.width*0.7, canvas.height*0.3);
+        logMsg("RIC", "EVENT: Stadium Pattern Detected (Non-RT RIC)");
+    } else {
+        STATE.ues = STATE.ues.filter((u,i) => i%2===0 || u.type !== 'embb'); // Reduce
+        logMsg("RIC", "EVENT: Pattern cleared.");
+    }
+}
+
+function injectFault() {
+    logMsg("ALARM", "Sector 2 Degradation Detected", "KPI < Threshold");
+    document.getElementById('prbTrend').innerText = "DATA LOSS";
+    document.getElementById('prbTrend').style.color = COLORS.urllc;
+    setTimeout(() => {
+        logMsg("RIC", "Healing Action Initiated");
+        document.getElementById('prbTrend').innerText = "Normal";
+        document.getElementById('prbTrend').style.color = COLORS.text;
+    }, 3000);
+}
+
+function applyAiAction() {
+    logMsg("E2", "Sending RIC CONTROL REQUEST", "IE: RRMPolicyRatio (eMBB=60%)");
+    updateWeights('embb', 60);
+    updateWeights('urllc', 20); 
+}
+
+init();
+
+</script>
+</body>
+</html>
